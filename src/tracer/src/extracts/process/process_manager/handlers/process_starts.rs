@@ -7,11 +7,9 @@ use std::collections::{HashMap, HashSet};
 use tracer_ebpf::ebpf_trigger::ProcessStartTrigger;
 use tracing::debug;
 
-/// Handles process start events through explicit data transformations.
 pub struct ProcessStartHandler;
 
 impl ProcessStartHandler {
-    /// Entry point: handles newly started processes.
     pub async fn handle_process_starts(
         state_manager: &StateManager,
         event_recorder: &EventRecorder,
@@ -44,7 +42,6 @@ impl ProcessStartHandler {
         Ok(())
     }
 
-    /// Step 1: Store triggers for parent-child tracking in state.
     async fn store_triggers(state_manager: &StateManager, triggers: Vec<ProcessStartTrigger>) {
         debug!("Storing {} triggers in state.", triggers.len());
         for trigger in &triggers {
@@ -54,7 +51,6 @@ impl ProcessStartHandler {
         }
     }
 
-    /// Step 2: Match stored triggers against targets.
     async fn match_processes<'a>(
         state_manager: &StateManager,
         triggers: &'a [ProcessStartTrigger],
@@ -67,7 +63,6 @@ impl ProcessStartHandler {
         filtering::filter_processes_by_target(triggers, &state)
     }
 
-    /// Step 3: Refresh system data for matched processes.
     async fn refresh_process_data(
         system_refresher: &SystemRefresher,
         matched_processes: &HashMap<String, HashSet<&ProcessStartTrigger>>,
@@ -82,7 +77,6 @@ impl ProcessStartHandler {
         system_refresher.refresh_system(&pids).await
     }
 
-    /// Step 4: Log data for each matched process.
     async fn record_matched_processes(
         event_recorder: &EventRecorder,
         system_refresher: &SystemRefresher,
@@ -105,7 +99,6 @@ impl ProcessStartHandler {
         Ok(())
     }
 
-    /// Step 5: Match pipelines for matched processes.
     async fn record_matching_tasks(
         event_recorder: &EventRecorder,
         state_manager: &StateManager,
@@ -141,7 +134,6 @@ impl ProcessStartHandler {
         Ok(())
     }
 
-    /// Step 6: Update the monitoring state with new processes.
     async fn update_monitoring(
         state_manager: &StateManager,
         matched_processes: HashMap<String, HashSet<&ProcessStartTrigger>>,

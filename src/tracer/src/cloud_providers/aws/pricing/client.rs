@@ -15,26 +15,39 @@ use super::ec2_client_manager::{reinitialize_client_if_needed, update_client_if_
 pub struct PricingClient {
     pub pricing_client: Option<pricing::Client>,
     pub ec2_client: RwLock<Option<Ec2Client>>,
-    region: String,
+    ec2_region: RwLock<String>, // Track the EC2 client's region separately
     aws_config: AwsConfig,
 }
 
 impl PricingClient {
     /// Creates a new PricingClient instance
-    pub async fn new(initialization_conf: AwsConfig, region: &'static str) -> Self {
-        let config = resolve_available_aws_config(initialization_conf.clone(), region).await;
+    /// The ec2_client will be reinitialized to the correct region when needed
+    pub async fn new(initialization_conf: AwsConfig, initial_region: &'static str) -> Self {
+        // Pricing API requires us-east-1
+        let pricing_config =
+            resolve_available_aws_config(initialization_conf.clone(), "us-east-1").await;
 
-        match config {
-            Some(ref conf) => Self {
-                pricing_client: Some(pricing::client::Client::new(conf)),
-                ec2_client: RwLock::new(Some(Ec2Client::new_with_config(conf).await)),
+        // EC2 client starts with initial_region, will be reinitialized as needed
+        let ec2_config =
+            resolve_available_aws_config(initialization_conf.clone(), initial_region).await;
+
+        match (pricing_config, ec2_config) {
+            (Some(ref p_conf), Some(ref e_conf)) => Self {
+                pricing_client: Some(pricing::client::Client::new(p_conf)),
+                ec2_client: RwLock::new(Some(Ec2Client::new_with_config(e_conf).await)),
                 aws_config: initialization_conf,
-                region: region.to_string(),
+                ec2_region: RwLock::new(initial_region.to_string()),
             },
-            None => Self {
+            (Some(ref p_conf), None) => Self {
+                pricing_client: Some(pricing::client::Client::new(p_conf)),
+                ec2_client: RwLock::new(None),
+                ec2_region: RwLock::new(initial_region.to_string()),
+                aws_config: initialization_conf,
+            },
+            _ => Self {
                 pricing_client: None,
                 ec2_client: RwLock::new(None),
-                region: region.to_string(),
+                ec2_region: RwLock::new(initial_region.to_string()),
                 aws_config: initialization_conf,
             },
         }
@@ -45,10 +58,38 @@ impl PricingClient {
         &self,
         metadata: &AwsInstanceMetaData,
     ) -> Option<InstancePricingContext> {
-        // Functional pipeline: reinitialize -> update -> build context
-        let maybe_new_client =
-            reinitialize_client_if_needed(&self.aws_config, &self.region, metadata).await;
-        update_client_if_needed(&self.ec2_client, maybe_new_client).await;
+        // Check if EC2 client needs reinitialization for the correct region
+        let current_region = self.ec2_region.read().await.clone();
+
+        let client_is_none = self.ec2_client.read().await.is_none();
+
+        // Initialize the client if it's None or if region mismatch detected
+        let reinitialized_client = if client_is_none {
+            // client is None, try to initialize it for the metadata's region
+            tracing::info!(
+                "EC2 client: None, initializing for region: {}",
+                metadata.region
+            );
+
+            if let Some(conf) =
+                resolve_available_aws_config(self.aws_config.clone(), &metadata.region).await
+            {
+                Some(Ec2Client::new_with_config(&conf).await)
+            } else {
+                None
+            }
+        } else {
+            // Client exists, check for region mismatch
+            reinitialize_client_if_needed(&self.aws_config, &current_region, metadata).await
+        };
+
+        if reinitialized_client.is_some() {
+            // Update the region tracking
+            let mut region_guard = self.ec2_region.write().await;
+            *region_guard = metadata.region.clone();
+        }
+
+        update_client_if_needed(&self.ec2_client, reinitialized_client).await;
 
         let guard = self.ec2_client.read().await;
         let ec2_client = guard.as_ref()?;

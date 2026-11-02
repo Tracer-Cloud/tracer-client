@@ -1,3 +1,4 @@
+use crate::extracts::python_monitor::function_monitor::function_monitor_manager::PythonFunctionCall;
 use crate::process_identification::target_pipeline::pipeline_manager::TaskMatch;
 use container::ContainerProperties;
 use process::{CompletedProcess, ProcessProperties};
@@ -22,4 +23,5 @@ pub enum EventAttributes {
     ContainerEvents(ContainerProperties),
     TaskMatch(TaskMatch),
     NewRun { trace_id: String },
+    PythonFunction(PythonFunctionCall),
 }
